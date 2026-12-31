@@ -11,6 +11,8 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const isMobile = /Android|iPhone|iPad/.test(navigator.userAgent);
 
 let notes: string[] = [];
+/** Goes up whenever another folder is shown. */
+let vaultTurn = 0;
 let lastEdit = 0;
 const editor = new Editor($("editor"), () => {
   lastEdit = Date.now();
@@ -28,14 +30,16 @@ const session = new NoteSession(
   showState,
 );
 
-type Action = [label: string, run: () => unknown];
+/** "keep" is the choice that loses nothing, "lose" one that may. */
+type Action = [label: string, run: () => unknown, kind?: "keep" | "lose"];
 
 function showBanner(text: string, actions: Action[] = [["閉じる", () => {}]]): void {
   $("banner-text").textContent = text;
   $("banner-actions").replaceChildren(
-    ...actions.map(([label, run]) => {
+    ...actions.map(([label, run, kind]) => {
       const button = document.createElement("button");
       button.textContent = label;
+      if (kind) button.dataset.kind = kind;
       button.onclick = () => {
         hideBanner();
         void attempt(run);
@@ -44,6 +48,8 @@ function showBanner(text: string, actions: Action[] = [["閉じる", () => {}]])
     }),
   );
   $("banner").hidden = false;
+  // On narrow screens the note list would cover it. Do not interrupt naming a note, though.
+  if (newForm.hidden) toggleSidebar(false);
 }
 
 function hideBanner(): void {
@@ -64,16 +70,17 @@ let lastState: SaveState = "clean";
 function showState(state: SaveState, error?: unknown): void {
   const labels = { clean: "", dirty: "編集中", conflict: "競合", error: "未保存" };
   $("status").textContent = labels[state];
+  $("status").dataset.state = state;
   if (state === "conflict") {
     showBanner("このノートは他のアプリで変更または削除されました。", [
       ["編集中の内容を別名で保存", async () => {
         await session.keepAsCopy();
         await reloadList();
-      }],
+      }, "keep"],
       ["ディスクの内容を読み込む", async () => {
         await session.takeDisk();
         await reloadList();
-      }],
+      }, "lose"],
     ]);
   } else if (state === "error") {
     showBanner(`保存できませんでした。${describe(error)}`, [["再試行", () => session.flush()]]);
@@ -87,9 +94,16 @@ function showState(state: SaveState, error?: unknown): void {
 function showCurrent(): void {
   const { path } = session;
   document.body.classList.toggle("has-note", path !== null);
-  $("title").textContent = path?.replace(/\.md$/i, "") ?? "";
+  const parts = path?.replace(/\.md$/i, "").split("/") ?? [];
+  const name = document.createElement("b");
+  name.textContent = parts.pop() ?? "";
+  const folders = document.createElement("span");
+  folders.textContent = parts.map((part) => `${part} / `).join("");
+  $("title").replaceChildren(folders, name);
+  $("title").title = path ?? "";
   for (const el of document.querySelectorAll<HTMLElement>("#tree [data-path]")) {
-    el.toggleAttribute("aria-current", el.dataset.path === path);
+    if (el.dataset.path === path) el.setAttribute("aria-current", "page");
+    else el.removeAttribute("aria-current");
   }
 }
 
@@ -156,8 +170,8 @@ function confirmDeletions(onDisk: number, onGithub: number): void {
     onDisk && `GitHubで消えた${onDisk}件をこの端末からも削除`,
   ].filter(Boolean);
   showBanner(`多くのノートが削除されるため、同期を止めています。続けると、${parts.join("し、")}します。`, [
-    ["削除を同期する", () => sync.now(true)],
-    ["今はしない", () => {}],
+    ["今はしない", () => {}, "keep"],
+    ["削除を同期する", () => sync.now(true), "lose"],
   ]);
 }
 
@@ -189,31 +203,38 @@ function renderTree(): void {
     }
     folder.files.push(path);
   }
-  const render = (folder: Folder, prefix: string): HTMLElement[] => [
+  const render = (folder: Folder, prefix: string, depth: number): HTMLElement[] => [
     ...[...folder.folders].map(([name, child]) => {
       const details = document.createElement("details");
       details.dataset.folder = `${prefix}${name}/`;
       details.open = !closed.has(details.dataset.folder);
       const summary = document.createElement("summary");
       summary.textContent = name;
-      details.append(summary, ...render(child, details.dataset.folder));
+      summary.style.setProperty("--depth", `${depth}`);
+      details.append(summary, ...render(child, details.dataset.folder, depth + 1));
       return details;
     }),
     ...folder.files.map((path) => {
       const button = document.createElement("button");
       button.dataset.path = path;
+      button.style.setProperty("--depth", `${depth}`);
       button.textContent = path.split("/").at(-1)!.replace(/\.md$/i, "");
       button.onclick = () => attempt(() => openNote(path));
       return button;
     }),
   ];
-  $("tree").replaceChildren(...render(root, ""));
-  $("empty").textContent = notes.length ? "ノートを選んでください" : "まだノートがありません";
+  $("tree").replaceChildren(...render(root, "", 0));
+  $("empty-text").textContent = notes.length ? "ノートを選んでください" : "まだノートがありません";
+  $("empty-new").hidden = notes.length > 0;
+  $("empty").hidden = false;
   showCurrent();
 }
 
 async function reloadList(): Promise<void> {
+  const vault = vaultTurn;
   const next = await invoke<string[]>("list_notes");
+  // A late answer about the folder that was open before.
+  if (vault !== vaultTurn) return;
   if (next.join("\0") === notes.join("\0") && $("tree").childElementCount) return showCurrent();
   notes = next;
   renderTree();
@@ -224,8 +245,14 @@ async function openNote(path: string): Promise<void> {
 }
 
 async function showVault(root: string | null): Promise<void> {
+  vaultTurn++;
   document.body.classList.toggle("has-vault", root !== null);
+  document.body.classList.toggle("no-vault", root === null);
   if (root === null) return;
+  // Whatever it said was about the folder before.
+  hideBanner();
+  // Until the list is read, nothing is known about the notes.
+  $("empty").hidden = true;
   $("vault-name").textContent = isMobile ? "ノート" : (root.split(/[\\/]/).filter(Boolean).at(-1) ?? root);
   $("vault-name").title = root;
   notes = [];
@@ -250,12 +277,14 @@ function toggleSidebar(open?: boolean): void {
 
 const newForm = $<HTMLFormElement>("new-form");
 const newName = $<HTMLInputElement>("new-name");
+const newError = $("new-error");
 
 function startNewNote(): void {
   if (!document.body.classList.contains("has-vault")) return;
   toggleSidebar(true);
   newForm.hidden = false;
   newName.value = "";
+  newError.textContent = "";
   newName.focus();
 }
 
@@ -267,7 +296,14 @@ newForm.addEventListener("submit", (e) => {
   if (!name) return;
   void attempt(async () => {
     const path = /\.md$/i.test(name) ? name : `${name}.md`;
-    await invoke("create_note", { path, content: "" });
+    try {
+      await invoke("create_note", { path, content: "" });
+    } catch (e) {
+      // Next to the name, which is what has to change, unless the form is gone.
+      if (!newForm.hidden) newError.textContent = describe(e);
+      else showBanner(describe(e));
+      return;
+    }
     newForm.hidden = true;
     await reloadList();
     await openNote(path);
@@ -277,11 +313,13 @@ newForm.addEventListener("submit", (e) => {
 newName.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !e.isComposing) newForm.hidden = true;
 });
+newName.addEventListener("input", () => (newError.textContent = ""));
 newName.addEventListener("blur", () => (newForm.hidden = true));
 
-$("new").onclick = startNewNote;
+$("new").onclick = $("empty-new").onclick = startNewNote;
 $("menu").onclick = () => toggleSidebar();
 $("scrim").onclick = () => toggleSidebar(false);
+$<HTMLButtonElement>("vault-name").disabled = isMobile;
 $("pick").onclick = $("vault-name").onclick = () => {
   if (!isMobile) void attempt(pickVault);
 };
@@ -320,11 +358,24 @@ if (!isMobile) {
       ["別名で保存して閉じる", async () => {
         await session.keepAsCopy();
         await win.destroy();
-      }],
-      ["保存せずに閉じる", () => win.destroy()],
+      }, "keep"],
+      ["保存せずに閉じる", () => win.destroy(), "lose"],
       ["戻る", () => {}],
     ]);
   });
 }
 
-void attempt(async () => showVault(await invoke<string | null>("restore_vault")));
+async function start(): Promise<void> {
+  let root: string | null = null;
+  let problem = "ノートを開けませんでした。";
+  try {
+    root = await invoke<string | null>("restore_vault");
+  } catch (e) {
+    problem = describe(e);
+    if (!isMobile) showBanner(problem);
+  }
+  // Phones have no folder to pick, so trying again is the only way on.
+  if (isMobile && root === null) showBanner(problem, [["再試行", start]]);
+  else await showVault(root);
+}
+void attempt(start);
