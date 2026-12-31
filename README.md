@@ -55,6 +55,12 @@ export NDK_HOME="$ANDROID_HOME/ndk/<version>"
 pnpm tauri android build --debug --apk --target aarch64
 ```
 
+The app icon is drawn in `src-tauri/app-icon/`. After changing it, generate the files for each platform (`icons/ios` is not used):
+
+```sh
+pnpm tauri icon src-tauri/app-icon/manifest.json
+```
+
 To check Windows, macOS and iOS, run the `build` workflow on GitHub Actions by hand. Installing on an iPhone requires Apple code signing.
 
 ## Releasing
@@ -101,7 +107,4 @@ base64 -w0 howlite.p12   # goes into ANDROID_KEYSTORE_BASE64, the password into 
 
 [MIT-0](LICENSE): do anything you like with it, no credit needed. It comes with no warranty, and the author accepts no liability.
 
-Some files in this repository belong to others and keep their own terms:
-
-- The app icons (`src-tauri/icons/` and the Android launcher icons) are still the default [Tauri](https://github.com/tauri-apps/tauri) logo, licensed CC BY-NC-ND.
-- The Gradle wrapper in `src-tauri/gen/android/` is licensed Apache-2.0.
+The Gradle wrapper in `src-tauri/gen/android/` belongs to others and stays under Apache-2.0.
