@@ -1,22 +1,22 @@
 # Howlite
 
-Markdownをその場で整形しながら書けるノートアプリ。ノートは普通の`.md`ファイルとして保存し、GitHubのプライベートリポジトリと同期する。
+A note-taking app that formats Markdown in place as you write. Notes are plain `.md` files, synced with a private GitHub repository.
 
-対象: Linux / Windows / macOS / Android / iOS（Tauri 2）
+Platforms: Linux / Windows / macOS / Android / iOS (Tauri 2)
 
-## 予定
+## Roadmap
 
-1. 最小版: フォルダを開く、その場で整形、自動保存（実装済み。日本語入力は実機で確認する）
-2. GitHub同期: 実装済み
-3. `[[リンク]]`、バックリンク、全文検索
+1. Minimal version: open a folder, format in place, save automatically (done; Japanese input still needs checking on real devices)
+2. GitHub sync (done)
+3. `[[links]]`, backlinks and full-text search
 
-## 開発
+## Development
 
 ```sh
 pnpm install
-pnpm tauri dev      # 起動
-pnpm test           # TypeScriptとRustのテスト
-pnpm tauri build    # リリースビルド
+pnpm tauri dev      # run the app
+pnpm test           # TypeScript and Rust tests
+pnpm tauri build    # release build
 ```
 
 Android:
@@ -26,43 +26,43 @@ export NDK_HOME="$ANDROID_HOME/ndk/<version>"
 pnpm tauri android build --debug --apk --target aarch64
 ```
 
-Windows、macOS、iOSは、GitHub Actionsの`build`を手動で実行して確認する。iPhoneへのインストールにはAppleの署名が必要。
+To check Windows, macOS and iOS, run the `build` workflow on GitHub Actions by hand. Installing on an iPhone requires Apple code signing.
 
-## リリース
+## Releasing
 
-`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`のバージョンを上げてmainに入れ、同じ番号のタグをpushする。
+Raise the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, merge that into main, then push a tag with the same number.
 
 ```sh
 git tag v0.2.0 && git push origin v0.2.0
 ```
 
-GitHub Actionsの`release`が、Linux（deb、rpm、AppImage。x86_64）、Windows（インストーラーのexe。x86_64）、Android（APK。arm64）をビルドしてリリースに添付する。手動で実行した場合はビルドだけ行い、公開しない。Windows版はコード署名をしていないため、初回の起動時に警告が出る。
+The `release` workflow builds for Linux (deb, rpm and AppImage; x86_64), Windows (exe installer; x86_64) and Android (APK; arm64), and attaches the files to the release. Started by hand, it only builds and publishes nothing. The Windows build is not code-signed, so Windows shows a warning the first time it runs.
 
-Androidの署名鍵は最初に一度だけ作り、リポジトリのSecretsに登録する。鍵かパスワードをなくすと、インストール済みのアプリを更新できなくなるので、別の場所にも保管する。
+Create the Android signing key once and store it in the repository secrets. Keep a copy somewhere else too: without the key and its password, installed apps can no longer be updated.
 
 ```sh
 keytool -genkeypair -storetype PKCS12 -keystore howlite.p12 -alias howlite \
   -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Howlite"
-base64 -w0 howlite.p12   # ANDROID_KEYSTORE_BASE64 に登録する。パスワードは ANDROID_KEYSTORE_PASSWORD に
+base64 -w0 howlite.p12   # goes into ANDROID_KEYSTORE_BASE64, the password into ANDROID_KEYSTORE_PASSWORD
 ```
 
-## 構成
+## Structure
 
-| 場所 | 役割 |
+| Location | Role |
 |---|---|
-| `src-tauri/src/vault.rs` | ファイルの読み書き。競合の検出、フォルダ外へのアクセス拒否 |
-| `src-tauri/src/lib.rs` | Tauriコマンド、フォルダの選択と記憶 |
-| `src-tauri/src/sync/engine.rs` | 同期の判断と競合処理。`simulation.rs`が複数端末、強制終了、同時pushを再現して検証する |
-| `src-tauri/src/sync/github.rs`, `auth.rs` | GitHub APIとDevice Flowログイン |
-| `src/sync.ts`, `src/syncDialog.ts` | 同期のタイミングと接続画面 |
-| `src/session.ts` | 自動保存、ノートの切り替え、競合の解決 |
-| `src/livePreview.ts` | その場での整形（Typora風の表示） |
-| `src/editor.ts`, `src/main.ts` | エディタと画面 |
+| `src-tauri/src/vault.rs` | Reads and writes files, detects conflicts, refuses access outside the folder |
+| `src-tauri/src/lib.rs` | Tauri commands; choosing and remembering the folder |
+| `src-tauri/src/sync/engine.rs` | Sync decisions and conflict handling. `simulation.rs` tests them with several devices, crashes and concurrent pushes |
+| `src-tauri/src/sync/github.rs`, `auth.rs` | GitHub API and device flow login |
+| `src/sync.ts`, `src/syncDialog.ts` | When to sync, and the connection dialog |
+| `src/session.ts` | Autosave, switching notes, resolving conflicts |
+| `src/livePreview.ts` | In-place formatting, similar to Typora |
+| `src/editor.ts`, `src/main.ts` | Editor and user interface |
 
-## 守ること
+## Principles
 
-- 書いた内容を失わない。ディスク上のファイルが変わっていたら上書きせず、競合として扱う。
-- 読めない、応答が欠けている、といった時に「削除された」と判断しない。force pushもしない。
-- ノートのバイト列を勝手に変えない（改行コード、BOM、末尾の改行）。
-- 日本語の変換中は、本文や装飾を作り直さない。
-- 端末に`git`コマンドがある前提にしない（Android / iOSにはない）。
+- Never lose what was written. If a file has changed on disk, treat it as a conflict instead of overwriting it.
+- Never take an unreadable file or an incomplete response to mean "deleted". Never force push.
+- Never change the bytes of a note on our own (line endings, BOM, trailing newline).
+- Never rebuild the text or its decorations during Japanese input conversion.
+- Never assume the device has a `git` command (Android and iOS do not).
