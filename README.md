@@ -96,3 +96,12 @@ base64 -w0 howlite.p12   # goes into ANDROID_KEYSTORE_BASE64, the password into 
 - Never change the bytes of a note on our own (line endings, BOM, trailing newline).
 - Never rebuild the text or its decorations during Japanese input conversion.
 - Never assume the device has a `git` command (Android and iOS do not).
+
+## License
+
+[MIT-0](LICENSE): do anything you like with it, no credit needed. It comes with no warranty, and the author accepts no liability.
+
+Some files in this repository belong to others and keep their own terms:
+
+- The app icons (`src-tauri/icons/` and the Android launcher icons) are still the default [Tauri](https://github.com/tauri-apps/tauri) logo, licensed CC BY-NC-ND.
+- The Gradle wrapper in `src-tauri/gen/android/` is licensed Apache-2.0.
