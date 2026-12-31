@@ -1,6 +1,6 @@
 [package]
 name = "howlite"
-version = "0.1.0"
+version = "0.1.1"
 description = "Markdown notes backed by a private GitHub repository"
 edition = "2024"
 license = "MIT-0"
