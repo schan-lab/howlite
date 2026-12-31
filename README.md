@@ -36,7 +36,7 @@ Windows、macOS、iOSは、GitHub Actionsの`build`を手動で実行して確�
 git tag v0.2.0 && git push origin v0.2.0
 ```
 
-GitHub Actionsの`release`が、Linux（deb、rpm、AppImage。x86_64）とAndroid（APK。arm64）をビルドしてリリースに添付する。手動で実行した場合はビルドだけ行い、公開しない。
+GitHub Actionsの`release`が、Linux（deb、rpm、AppImage。x86_64）、Windows（インストーラーのexe。x86_64）、Android（APK。arm64）をビルドしてリリースに添付する。手動で実行した場合はビルドだけ行い、公開しない。Windows版はコード署名をしていないため、初回の起動時に警告が出る。
 
 Androidの署名鍵は最初に一度だけ作り、リポジトリのSecretsに登録する。鍵かパスワードをなくすと、インストール済みのアプリを更新できなくなるので、別の場所にも保管する。
 
