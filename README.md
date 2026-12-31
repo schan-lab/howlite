@@ -4,6 +4,16 @@ A note-taking app that formats Markdown in place as you write. Notes are plain `
 
 Platforms: Linux / Windows / macOS / Android / iOS (Tauri 2)
 
+## Syncing with GitHub
+
+Sync is optional; without it, notes stay on the device. It keeps your own notes the same across your devices, and is not meant for editing together.
+
+1. Create a private repository for your notes. Public repositories are not offered.
+2. Install the [GitHub App](https://github.com/apps/howlite-schan-lab) and choose "Only select repositories" with that one repository.
+3. In Howlite, select 「GitHubと同期する…」 at the bottom of the note list, log in with the code it shows, and pick the repository.
+
+While connected, Howlite syncs every minute and shortly after you stop typing. If the same passage was edited on two devices, both versions are kept. The app talks to GitHub directly, with no server in between.
+
 ## Roadmap
 
 1. Minimal version: open a folder, format in place, save automatically (done; Japanese input still needs checking on real devices)
