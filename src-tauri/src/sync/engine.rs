@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use unicode_normalization::UnicodeNormalization;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum SyncError {
     /// No answer from GitHub. Expected now and then; try again later.
     Offline { message: String },
@@ -25,6 +25,8 @@ pub enum SyncError {
     /// GitHub answered with something we cannot act on.
     Remote { message: String },
     Local { message: String },
+    /// The vault is also a git working copy.
+    GitCheckout,
     /// Suspiciously many deletions; the user has to agree first.
     ConfirmDeletions { on_disk: usize, on_github: usize },
 }

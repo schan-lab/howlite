@@ -1,28 +1,22 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Editor } from "./editor.ts";
+import { describe } from "./errors.ts";
 import { NoteSession, type SaveState, type WriteOutcome } from "./session.ts";
+import { SyncController, type Report, type SyncState } from "./sync.ts";
+import { SyncDialog } from "./syncDialog.ts";
 import "./styles.css";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const isMobile = /Android|iPhone|iPad/.test(navigator.userAgent);
 
-const MESSAGES: Record<string, (detail: string) => string> = {
-  noVault: () => "フォルダが開かれていません。",
-  invalidPath: (p) => `この名前は使えません: ${p}`,
-  notFound: (p) => `ノートが見つかりません: ${p}`,
-  alreadyExists: (p) => `同じ名前のノートがあります: ${p}`,
-  notUtf8: (p) => `UTF-8ではないため開けません: ${p}`,
-  io: (m) => `ファイルを読み書きできません: ${m}`,
-};
-
-function describe(e: unknown): string {
-  const { kind, message } = (e ?? {}) as { kind?: string; message?: string };
-  return (kind && MESSAGES[kind]?.(message ?? "")) || message || String(e);
-}
-
 let notes: string[] = [];
-const editor = new Editor($("editor"), () => session.changed());
+let lastEdit = 0;
+const editor = new Editor($("editor"), () => {
+  lastEdit = Date.now();
+  session.changed();
+  sync.edited();
+});
 const session = new NoteSession(
   {
     read: (path) => invoke("read_note", { path }),
@@ -99,6 +93,86 @@ function showCurrent(): void {
   }
 }
 
+const sync = new SyncController({
+  prepare: async () =>
+    document.body.classList.contains("has-vault") && (await session.flush()) === "clean",
+  round: (allowDeletions) => {
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    return invoke<Report | null>("sync_now", { allowDeletions, today });
+  },
+  finish: async (report) => {
+    await session.refresh();
+    await reloadList();
+    if (report?.conflictCopies.length) {
+      showBanner(
+        `他の端末と同じ箇所を編集していたため、こちらの内容を別のノートに残しました: ${report.conflictCopies.join("、")}`,
+      );
+    }
+  },
+  isBusy: () => editor.isComposing() || Date.now() - lastEdit < 5000,
+  onState: showSync,
+});
+const syncDialog = new SyncDialog(() => void attempt(() => sync.now()));
+
+function showSync(state: SyncState): void {
+  const button = $("sync");
+  button.title = "";
+  switch (state.kind) {
+    case "off":
+      button.textContent = "GitHubと同期する…";
+      break;
+    case "syncing":
+      button.textContent = "同期しています…";
+      break;
+    case "synced": {
+      const time = state.at.toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+      const held = state.skipped.length;
+      button.textContent = `同期済み ${time}${held ? `（${held}件は保留）` : ""}`;
+      button.title = state.skipped.join("\n");
+      break;
+    }
+    case "offline":
+      button.textContent = "オフライン（あとで同期します）";
+      break;
+    case "login":
+      button.textContent = "再ログインが必要です";
+      break;
+    case "error":
+      button.textContent = "同期できませんでした";
+      button.title = state.message;
+      break;
+    case "confirm":
+      button.textContent = "削除の確認待ち";
+      confirmDeletions(state.onDisk, state.onGithub);
+      break;
+  }
+}
+
+function confirmDeletions(onDisk: number, onGithub: number): void {
+  const parts = [
+    onGithub && `この端末で消えた${onGithub}件をGitHubからも削除`,
+    onDisk && `GitHubで消えた${onDisk}件をこの端末からも削除`,
+  ].filter(Boolean);
+  showBanner(`多くのノートが削除されるため、同期を止めています。続けると、${parts.join("し、")}します。`, [
+    ["削除を同期する", () => sync.now(true)],
+    ["今はしない", () => {}],
+  ]);
+}
+
+$("sync").onclick = () => {
+  const { state } = sync;
+  if (state.kind === "confirm") confirmDeletions(state.onDisk, state.onGithub);
+  else if (state.kind === "error") {
+    showBanner(state.message, [
+      ["もう一度同期する", () => sync.now()],
+      ["設定を開く", () => syncDialog.open()],
+      ["閉じる", () => {}],
+    ]);
+  } else void attempt(() => syncDialog.open(state.kind === "login"));
+};
+
 type Folder = { folders: Map<string, Folder>; files: string[] };
 
 function renderTree(): void {
@@ -156,7 +230,9 @@ async function showVault(root: string | null): Promise<void> {
   $("vault-name").title = root;
   notes = [];
   $("tree").replaceChildren();
+  sync.stop();
   await reloadList();
+  void attempt(() => sync.now());
 }
 
 async function pickVault(): Promise<void> {
@@ -225,11 +301,14 @@ window.addEventListener("focus", () => {
     void attempt(async () => {
       await session.refresh();
       await reloadList();
+      if (sync.state.kind !== "off") await sync.background();
     });
   }
 });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) void session.flush();
+  // Phones may stop the app soon, so push now rather than after the usual pause.
+  if (document.hidden && isMobile && sync.state.kind !== "off") void attempt(() => sync.now());
 });
 
 if (!isMobile) {

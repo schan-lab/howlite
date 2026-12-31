@@ -273,56 +273,72 @@ impl World {
     }
 }
 
-#[tokio::test]
-async fn devices_converge_and_no_text_is_lost() {
+#[test]
+fn devices_converge_and_no_text_is_lost() {
     // HOWLITE_SEED=<n> starts elsewhere, to explore more or replay a failure.
     let first = std::env::var("HOWLITE_SEED").map_or(1, |s| s.parse().unwrap());
-    for seed in first..first + 1500 {
-        let w = World::new(seed);
-        let devices = [Device::new(), Device::new(), Device::new()];
-        for _ in 0..40 {
-            let device = &devices[w.rng.below(3)];
-            if w.rng.chance(60) {
-                user_action(&w.rng, &w.ledger, device);
-                continue;
-            }
-            let mut link = w.link(device);
-            link.chaos = true;
-            if w.rng.chance(40) {
-                link.fuel = Cell::new(w.rng.below(25));
-            }
-            let _ = run(&link, true).await;
+    let next = std::sync::atomic::AtomicU64::new(first);
+    std::thread::scope(|threads| {
+        for _ in 0..std::thread::available_parallelism().map_or(2, |n| n.get().min(8)) {
+            threads.spawn(|| {
+                let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+                loop {
+                    let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if seed >= first + 1500 {
+                        break;
+                    }
+                    rt.block_on(scenario(seed));
+                }
+            });
         }
+    });
+}
 
-        // Things calm down: a few undisturbed rounds must settle everything.
-        for _ in 0..4 {
-            for device in &devices {
-                run(&w.link(device), true).await.unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
-            }
+async fn scenario(seed: u64) {
+    let w = World::new(seed);
+    let devices = [Device::new(), Device::new(), Device::new()];
+    for _ in 0..40 {
+        let device = &devices[w.rng.below(3)];
+        if w.rng.chance(60) {
+            user_action(&w.rng, &w.ledger, device);
+            continue;
         }
-        // Names differing only in case may live on one side only; the rest must match.
-        let github = w.hub.files();
-        let mut everything = String::new();
-        for sha in github.values() {
-            everything += std::str::from_utf8(&w.hub.blobs.borrow()[sha]).unwrap();
+        let mut link = w.link(device);
+        link.chaos = true;
+        if w.rng.chance(40) {
+            link.fuel = Cell::new(w.rng.below(25));
         }
-        for (i, device) in devices.iter().enumerate() {
-            for (path, sha) in device.vault.scan().unwrap() {
-                assert_eq!(github.get(&path), Some(&sha), "seed {seed}: device {i}, {path}");
-            }
-            for path in github.keys().filter(|p| !p.to_lowercase().starts_with("a")) {
-                assert!(device.text(path).is_some(), "seed {seed}: device {i} lacks {path}");
-            }
+        let _ = run(&link, true).await;
+    }
+
+    // Things calm down: a few undisturbed rounds must settle everything.
+    for _ in 0..4 {
+        for device in &devices {
+            run(&w.link(device), true).await.unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
         }
-        let present: HashSet<&str> = everything.split_whitespace().collect();
-        let removed = w.ledger.removed.borrow();
-        for n in 1..=w.ledger.next.get() {
-            let token = format!("t{n}.");
-            assert!(
-                present.contains(token.as_str()) || removed.contains(&token),
-                "seed {seed}: lost {token}"
-            );
+    }
+    // Names differing only in case may live on one side only; the rest must match.
+    let github = w.hub.files();
+    let mut everything = String::new();
+    for sha in github.values() {
+        everything += std::str::from_utf8(&w.hub.blobs.borrow()[sha]).unwrap();
+    }
+    for (i, device) in devices.iter().enumerate() {
+        for (path, sha) in device.vault.scan().unwrap() {
+            assert_eq!(github.get(&path), Some(&sha), "seed {seed}: device {i}, {path}");
         }
+        for path in github.keys().filter(|p| !p.to_lowercase().starts_with("a")) {
+            assert!(device.text(path).is_some(), "seed {seed}: device {i} lacks {path}");
+        }
+    }
+    let present: HashSet<&str> = everything.split_whitespace().collect();
+    let removed = w.ledger.removed.borrow();
+    for n in 1..=w.ledger.next.get() {
+        let token = format!("t{n}.");
+        assert!(
+            present.contains(token.as_str()) || removed.contains(&token),
+            "seed {seed}: lost {token}"
+        );
     }
 }
 

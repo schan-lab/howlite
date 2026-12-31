@@ -51,6 +51,16 @@ button:hover { background: var(--active); }
 #tree button[aria-current] { color: var(--strong); font-weight: 600; }
 #scrim { display: none; }
 
+#sync { margin: 0 0.5rem 0.5rem; padding: 0.4rem 0.5rem; text-align: left; color: var(--soft); font-size: 12px; }
+
+#sync-dialog { width: min(26rem, calc(100vw - 2rem)); padding: 1.5rem; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--ink); }
+#sync-dialog::backdrop { background: rgb(0 0 0 / 0.3); }
+#sync-dialog h2 { margin: 0 0 0.75rem; font-size: 1.1rem; color: var(--strong); }
+#sync-dialog .code { display: block; margin: 1rem 0; font: 600 1.7rem var(--mono); letter-spacing: 0.08em; text-align: center; user-select: all; }
+#sync-dialog .actions { display: grid; gap: 0.5rem; margin-top: 1rem; }
+#sync-dialog .actions button { padding: 0.55rem 0.8rem; overflow-wrap: anywhere; }
+#sync-close { float: right; margin: -0.5rem -0.6rem 0 0; color: var(--soft); }
+
 /* Page */
 main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 main > header { display: flex; align-items: center; gap: 0.5rem; min-height: 2.6rem; padding: 0 1rem; color: var(--faint); font-size: 12px; }

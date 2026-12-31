@@ -2,26 +2,27 @@ mod sync;
 mod vault;
 
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
+use sync::{Report, Service, SyncError};
 use tauri::{AppHandle, Manager, State};
 use vault::{Note, Result, Vault, VaultError, WriteOutcome};
 
-/// The open vault. The lock is held for each file operation, so they never interleave.
 #[derive(Default)]
-struct Current(Mutex<Option<Vault>>);
+struct Current(Mutex<Option<Arc<Vault>>>);
 
 impl Current {
-    fn lock(&self) -> MutexGuard<'_, Option<Vault>> {
+    fn lock(&self) -> MutexGuard<'_, Option<Arc<Vault>>> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn with<T>(&self, f: impl FnOnce(&Vault) -> Result<T>) -> Result<T> {
-        f(self.lock().as_ref().ok_or(VaultError::NoVault)?)
+    /// The open vault. Callers keep it even if the user switches to another one meanwhile.
+    fn get(&self) -> Result<Arc<Vault>> {
+        self.lock().clone().ok_or(VaultError::NoVault)
     }
 
     fn set(&self, vault: Vault) -> String {
         let root = vault.root().display().to_string();
-        *self.lock() = Some(vault);
+        *self.lock() = Some(Arc::new(vault));
         root
     }
 }
@@ -100,12 +101,12 @@ fn pick_vault() -> Result<Option<String>> {
 
 #[tauri::command(async)]
 fn list_notes(current: State<Current>) -> Result<Vec<String>> {
-    current.with(|v| v.list())
+    current.get()?.list()
 }
 
 #[tauri::command(async)]
 fn read_note(current: State<Current>, path: String) -> Result<Note> {
-    current.with(|v| v.read(&path))
+    current.get()?.read(&path)
 }
 
 #[tauri::command(async)]
@@ -115,17 +116,93 @@ fn write_note(
     content: String,
     expected: String,
 ) -> Result<WriteOutcome> {
-    current.with(|v| v.write(&path, content.as_bytes(), &expected))
+    current.get()?.write(&path, content.as_bytes(), &expected)
 }
 
 #[tauri::command(async)]
 fn create_note(current: State<Current>, path: String, content: String) -> Result<String> {
-    current.with(|v| v.create(&path, content.as_bytes()))
+    current.get()?.create(&path, content.as_bytes())
+}
+
+type SyncResult<T> = std::result::Result<T, SyncError>;
+
+#[tauri::command]
+async fn sync_info(
+    app: AppHandle,
+    current: State<'_, Current>,
+    service: State<'_, Service>,
+) -> SyncResult<sync::Info> {
+    service.info(&app, current.get().ok()).await
+}
+
+#[tauri::command]
+async fn start_login(service: State<'_, Service>) -> SyncResult<String> {
+    service.start_login().await
+}
+
+#[tauri::command(async)]
+fn open_login_page(app: AppHandle, service: State<Service>) -> SyncResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let Some(url) = service.login_page() else { return Err(SyncError::Auth) };
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| SyncError::Local { message: e.to_string() })
+}
+
+#[tauri::command]
+async fn finish_login(app: AppHandle, service: State<'_, Service>) -> SyncResult<()> {
+    service.finish_login(&app).await
+}
+
+#[tauri::command]
+async fn logout(app: AppHandle, service: State<'_, Service>) -> SyncResult<()> {
+    service.logout(&app).await
+}
+
+#[tauri::command]
+async fn list_repos(app: AppHandle, service: State<'_, Service>) -> SyncResult<Vec<String>> {
+    service.repos(&app).await
+}
+
+#[tauri::command]
+async fn connect_repo(
+    app: AppHandle,
+    current: State<'_, Current>,
+    service: State<'_, Service>,
+    name: String,
+) -> SyncResult<()> {
+    let vault = current.get()?;
+    service.connect(&app, &vault, &name).await
+}
+
+#[tauri::command]
+async fn disconnect_repo(
+    app: AppHandle,
+    current: State<'_, Current>,
+    service: State<'_, Service>,
+) -> SyncResult<()> {
+    let vault = current.get()?;
+    service.disconnect(&app, &vault).await
+}
+
+#[tauri::command]
+async fn sync_now(
+    app: AppHandle,
+    current: State<'_, Current>,
+    service: State<'_, Service>,
+    allow_deletions: bool,
+    today: String,
+) -> SyncResult<Option<Report>> {
+    let vault = current.get()?;
+    service.run(&app, &vault, allow_deletions, &today).await
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default().manage(Current::default());
+    let builder = tauri::Builder::default()
+        .manage(Current::default())
+        .manage(Service::default())
+        .plugin(tauri_plugin_opener::init());
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_dialog::init());
     builder
@@ -135,7 +212,16 @@ pub fn run() {
             list_notes,
             read_note,
             write_note,
-            create_note
+            create_note,
+            sync_info,
+            start_login,
+            open_login_page,
+            finish_login,
+            logout,
+            list_repos,
+            connect_repo,
+            disconnect_repo,
+            sync_now
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

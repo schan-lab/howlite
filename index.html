@@ -17,6 +17,7 @@
         <input id="new-name" enterkeyhint="done" autocomplete="off" placeholder="ノート名（例: 日記/今日）" aria-label="新しいノートの名前" />
       </form>
       <nav id="tree" aria-label="ノート一覧"></nav>
+      <button id="sync" class="plain"></button>
     </aside>
     <div id="scrim"></div>
     <main>
@@ -36,5 +37,9 @@
         <button id="pick">フォルダを開く</button>
       </div>
     </main>
+    <dialog id="sync-dialog" aria-label="GitHubと同期">
+      <button id="sync-close" class="plain" aria-label="閉じる">✕</button>
+      <div id="sync-body"></div>
+    </dialog>
   </body>
 </html>
