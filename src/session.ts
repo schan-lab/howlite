@@ -107,7 +107,14 @@ export class NoteSession {
     const navigation = ++this.navigation;
     for (;;) {
       if ((await this.flush()) !== "clean") return false;
-      const note = await this.backend.read(path);
+      let note;
+      try {
+        note = await this.backend.read(path);
+      } catch (e) {
+        // Nobody is waiting for this note any more.
+        if (navigation !== this.navigation) return false;
+        throw e;
+      }
       if (navigation !== this.navigation) return false;
       // Typing may have continued in the old note while the new one was loading.
       if (this.dirty || this.saving) continue;

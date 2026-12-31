@@ -423,7 +423,7 @@ mod tests {
         v.create("top.md", b"x").unwrap();
         v.create("locked/a.md", b"x").unwrap();
         let locked = dir.path().join("locked");
-        fs::set_permissions(&locked, fs::Permissions::from_mode(0)).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o0)).unwrap();
         let (list, scan, gone) = (v.list(), v.scan(), v.is_gone("locked/a.md"));
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(list.unwrap(), ["top.md"]);
