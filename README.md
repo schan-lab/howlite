@@ -7,7 +7,7 @@ Markdownをその場で整形しながら書けるノートアプリ。ノート
 ## 予定
 
 1. 最小版: フォルダを開く、その場で整形、自動保存（実装済み。日本語入力は実機で確認する）
-2. GitHub同期: 実装済み。GitHub Appの登録（`src-tauri/src/sync/auth.rs`の`CLIENT_ID`）と、実際のリポジトリでの確認が残っている
+2. GitHub同期: 実装済み
 3. `[[リンク]]`、バックリンク、全文検索
 
 ## 開発
@@ -27,6 +27,24 @@ pnpm tauri android build --debug --apk --target aarch64
 ```
 
 Windows、macOS、iOSは、GitHub Actionsの`build`を手動で実行して確認する。iPhoneへのインストールにはAppleの署名が必要。
+
+## リリース
+
+`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`のバージョンを上げてmainに入れ、同じ番号のタグをpushする。
+
+```sh
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+GitHub Actionsの`release`が、Linux（deb、rpm、AppImage。x86_64）とAndroid（APK。arm64）をビルドしてリリースに添付する。手動で実行した場合はビルドだけ行い、公開しない。
+
+Androidの署名鍵は最初に一度だけ作り、リポジトリのSecretsに登録する。鍵かパスワードをなくすと、インストール済みのアプリを更新できなくなるので、別の場所にも保管する。
+
+```sh
+keytool -genkeypair -storetype PKCS12 -keystore howlite.p12 -alias howlite \
+  -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Howlite"
+base64 -w0 howlite.p12   # ANDROID_KEYSTORE_BASE64 に登録する。パスワードは ANDROID_KEYSTORE_PASSWORD に
+```
 
 ## 構成
 
