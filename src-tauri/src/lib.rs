@@ -1,3 +1,4 @@
+mod sync;
 mod vault;
 
 use std::path::PathBuf;
@@ -114,12 +115,12 @@ fn write_note(
     content: String,
     expected: String,
 ) -> Result<WriteOutcome> {
-    current.with(|v| v.write(&path, &content, &expected))
+    current.with(|v| v.write(&path, content.as_bytes(), &expected))
 }
 
 #[tauri::command(async)]
 fn create_note(current: State<Current>, path: String, content: String) -> Result<String> {
-    current.with(|v| v.create(&path, &content))
+    current.with(|v| v.create(&path, content.as_bytes()))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

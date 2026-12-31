@@ -3,10 +3,12 @@
 //! Every path crossing this boundary is vault-relative and `/`-separated.
 
 use serde::Serialize;
-use sha2::{Digest, Sha256};
-use std::fs::{self, OpenOptions};
+use sha1::{Digest, Sha1};
+use std::collections::BTreeMap;
+use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", content = "message", rename_all = "camelCase")]
@@ -43,10 +45,27 @@ pub enum WriteOutcome {
 
 pub struct Vault {
     root: PathBuf,
+    /// Makes "check the hash, then replace" atomic between the editor and sync.
+    writes: Mutex<()>,
 }
 
-fn hash(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+/// Git's blob ID, so local notes compare directly with what GitHub reports.
+pub fn hash(bytes: &[u8]) -> String {
+    let mut sha = Sha1::new();
+    sha.update(format!("blob {}\0", bytes.len()));
+    sha.update(bytes);
+    sha.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Whether a repository path is a note this app manages. Matches what `list` shows.
+pub fn is_note_path(rel: &str) -> bool {
+    rel.split('/').all(|part| !part.is_empty() && !part.starts_with('.'))
+        && rel.split('/').next_back().is_some_and(is_markdown)
+}
+
+/// Whether this OS can store the path under exactly this name.
+pub fn is_storable(rel: &str) -> bool {
+    !cfg!(windows) || rel.split('/').all(is_portable_name)
 }
 
 fn is_markdown(name: &str) -> bool {
@@ -71,7 +90,7 @@ impl Vault {
         if !root.is_dir() {
             return Err(VaultError::InvalidPath(root.display().to_string()));
         }
-        Ok(Self { root })
+        Ok(Self { root, writes: Mutex::new(()) })
     }
 
     pub fn root(&self) -> &Path {
@@ -80,13 +99,39 @@ impl Vault {
 
     /// All notes, sorted. Hidden entries and symlinks are skipped.
     pub fn list(&self) -> Result<Vec<String>> {
+        // One unreadable subfolder must not hide the rest of the vault.
+        self.walk(false)
+    }
+
+    /// Every note with its blob ID. Fails rather than leave anything out, because sync
+    /// would take a missing note for a deleted one.
+    pub fn scan(&self) -> Result<BTreeMap<String, String>> {
+        let mut found = BTreeMap::new();
+        for rel in self.walk(true)? {
+            match self.read_bytes(&rel) {
+                Ok(bytes) => found.insert(rel, hash(&bytes)),
+                Err(VaultError::NotFound(_)) => None, // deleted while scanning
+                Err(e) => return Err(e),
+            };
+        }
+        Ok(found)
+    }
+
+    /// True only if the OS positively reports that nothing exists at this path.
+    pub fn is_gone(&self, rel: &str) -> bool {
+        self.root.is_dir()
+            && fs::symlink_metadata(self.root.join(rel)).is_err_and(|e| {
+                matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
+            })
+    }
+
+    fn walk(&self, strict: bool) -> Result<Vec<String>> {
         let mut notes = Vec::new();
         let mut pending = vec![(self.root.clone(), String::new())];
         while let Some((dir, prefix)) = pending.pop() {
             let entries = match fs::read_dir(&dir) {
                 Ok(entries) => entries,
-                // One unreadable subfolder must not hide the rest of the vault.
-                Err(_) if dir != self.root => continue,
+                Err(_) if !strict && dir != self.root => continue,
                 Err(e) => return Err(e.into()),
             };
             for entry in entries {
@@ -108,18 +153,26 @@ impl Vault {
     }
 
     pub fn read(&self, rel: &str) -> Result<Note> {
-        let bytes = self.read_bytes(rel, &self.resolve(rel)?)?;
+        let bytes = self.read_bytes(rel)?;
         let hash = hash(&bytes);
         // Never decode lossily: saving the result would destroy the original.
         let content = String::from_utf8(bytes).map_err(|_| VaultError::NotUtf8(rel.into()))?;
         Ok(Note { content, hash })
     }
 
+    pub fn read_bytes(&self, rel: &str) -> Result<Vec<u8>> {
+        fs::read(self.resolve(rel)?).map_err(|e| match e.kind() {
+            io::ErrorKind::NotFound => VaultError::NotFound(rel.into()),
+            _ => e.into(),
+        })
+    }
+
     /// Replaces a note only if it still has the content identified by `expected`.
-    pub fn write(&self, rel: &str, content: &str, expected: &str) -> Result<WriteOutcome> {
+    pub fn write(&self, rel: &str, content: &[u8], expected: &str) -> Result<WriteOutcome> {
+        let _guard = self.lock();
         let path = self.resolve(rel)?;
-        let new_hash = hash(content.as_bytes());
-        let current = match self.read_bytes(rel, &path) {
+        let new_hash = hash(content);
+        let current = match self.read_bytes(rel) {
             Ok(bytes) => hash(&bytes),
             Err(VaultError::NotFound(_)) => return Ok(WriteOutcome::Conflict),
             Err(e) => return Err(e),
@@ -130,42 +183,79 @@ impl Vault {
         if current != expected {
             return Ok(WriteOutcome::Conflict);
         }
-
-        // Temp file + rename, so a crash leaves either the old or the new note.
-        let dir = path.parent().unwrap_or(&self.root);
-        let mut tmp = tempfile::Builder::new().prefix(".howlite-").tempfile_in(dir)?;
-        tmp.write_all(content.as_bytes())?;
-        tmp.as_file().set_permissions(fs::metadata(&path)?.permissions())?;
-        tmp.as_file().sync_all()?;
+        let tmp = self.staged(&path, content, Some(fs::metadata(&path)?.permissions()))?;
         tmp.persist(&path).map_err(|e| e.error)?;
         Ok(WriteOutcome::Saved { hash: new_hash })
     }
 
-    /// Creates a new note, never overwriting an existing one.
-    pub fn create(&self, rel: &str, content: &str) -> Result<String> {
-        let path = self.resolve(rel)?;
+    /// Creates a note the user named, never overwriting an existing one.
+    pub fn create(&self, rel: &str, content: &[u8]) -> Result<String> {
         if !rel.split('/').all(is_portable_name) {
             return Err(VaultError::InvalidPath(rel.into()));
         }
+        self.create_from_sync(rel, content)
+    }
+
+    /// Like `create`, but accepts any name this OS can store.
+    pub fn create_from_sync(&self, rel: &str, content: &[u8]) -> Result<String> {
+        let _guard = self.lock();
+        let path = self.resolve(rel)?;
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
-        let mut file = OpenOptions::new().write(true).create_new(true).open(&path).map_err(
-            |e| match e.kind() {
-                io::ErrorKind::AlreadyExists => VaultError::AlreadyExists(rel.into()),
-                _ => e.into(),
-            },
-        )?;
-        file.write_all(content.as_bytes())?;
-        file.sync_all()?;
-        Ok(hash(content.as_bytes()))
+        let tmp = self.staged(&path, content, None)?;
+        tmp.persist_noclobber(&path).map_err(|e| match e.error.kind() {
+            io::ErrorKind::AlreadyExists => VaultError::AlreadyExists(rel.into()),
+            _ => e.error.into(),
+        })?;
+        Ok(hash(content))
     }
 
-    fn read_bytes(&self, rel: &str, path: &Path) -> Result<Vec<u8>> {
-        fs::read(path).map_err(|e| match e.kind() {
-            io::ErrorKind::NotFound => VaultError::NotFound(rel.into()),
-            _ => e.into(),
-        })
+    /// Deletes a note only if it still has the expected content. Returns false otherwise.
+    pub fn delete(&self, rel: &str, expected: &str) -> Result<bool> {
+        let _guard = self.lock();
+        let path = self.resolve(rel)?;
+        match self.read_bytes(rel) {
+            Ok(bytes) if hash(&bytes) == expected => fs::remove_file(&path)?,
+            Ok(_) => return Ok(false),
+            Err(VaultError::NotFound(_)) => return Ok(true),
+            Err(e) => return Err(e),
+        }
+        // Git has no empty folders, so drop the ones this leaves behind.
+        for dir in path.ancestors().skip(1).take_while(|d| *d != self.root) {
+            if fs::remove_dir(dir).is_err() {
+                break;
+            }
+        }
+        Ok(true)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, ()> {
+        self.writes.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Writes next to the target; renaming it into place then leaves the old note or the
+    /// complete new one, never half of one, even after a crash.
+    fn staged(
+        &self,
+        path: &Path,
+        content: &[u8],
+        permissions: Option<fs::Permissions>,
+    ) -> Result<tempfile::NamedTempFile> {
+        let dir = path.parent().unwrap_or(&self.root);
+        let mut builder = tempfile::Builder::new();
+        builder.prefix(".howlite-");
+        #[cfg(unix)]
+        let new_file = std::os::unix::fs::PermissionsExt::from_mode(0o666); // minus the umask
+        #[cfg(unix)]
+        builder.permissions(new_file);
+        let mut tmp = builder.tempfile_in(dir)?;
+        tmp.write_all(content)?;
+        if let Some(permissions) = permissions {
+            tmp.as_file().set_permissions(permissions)?;
+        }
+        tmp.as_file().sync_all()?;
+        Ok(tmp)
     }
 
     /// Maps a relative note path into the vault, refusing anything that could leave it.
@@ -221,7 +311,7 @@ mod tests {
         let note = v.read("a.md").unwrap();
         assert_eq!(note.content, text);
         let edited = format!("{}!", note.content);
-        assert!(matches!(v.write("a.md", &edited, &note.hash).unwrap(), WriteOutcome::Saved { .. }));
+        assert!(matches!(v.write("a.md", edited.as_bytes(), &note.hash).unwrap(), WriteOutcome::Saved { .. }));
         assert_eq!(fs::read(dir.path().join("a.md")).unwrap(), edited.as_bytes());
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1, "temp file left behind");
     }
@@ -229,34 +319,34 @@ mod tests {
     #[test]
     fn external_edit_is_a_conflict_and_survives() {
         let (dir, v) = vault();
-        let base = v.create("a.md", "base").unwrap();
+        let base = v.create("a.md", b"base").unwrap();
         fs::write(dir.path().join("a.md"), "from vim").unwrap();
-        assert_eq!(v.write("a.md", "mine", &base).unwrap(), WriteOutcome::Conflict);
+        assert_eq!(v.write("a.md", b"mine", &base).unwrap(), WriteOutcome::Conflict);
         assert_eq!(v.read("a.md").unwrap().content, "from vim");
     }
 
     #[test]
     fn external_delete_is_a_conflict() {
         let (dir, v) = vault();
-        let base = v.create("a.md", "base").unwrap();
+        let base = v.create("a.md", b"base").unwrap();
         fs::remove_file(dir.path().join("a.md")).unwrap();
-        assert_eq!(v.write("a.md", "mine", &base).unwrap(), WriteOutcome::Conflict);
+        assert_eq!(v.write("a.md", b"mine", &base).unwrap(), WriteOutcome::Conflict);
         assert!(!dir.path().join("a.md").exists());
     }
 
     #[test]
     fn same_content_on_disk_is_not_a_conflict() {
         let (dir, v) = vault();
-        let base = v.create("a.md", "base").unwrap();
+        let base = v.create("a.md", b"base").unwrap();
         fs::write(dir.path().join("a.md"), "same").unwrap();
-        assert!(matches!(v.write("a.md", "same", &base).unwrap(), WriteOutcome::Saved { .. }));
+        assert!(matches!(v.write("a.md", b"same", &base).unwrap(), WriteOutcome::Saved { .. }));
     }
 
     #[test]
     fn create_never_overwrites() {
         let (_dir, v) = vault();
-        v.create("x/a.md", "first").unwrap();
-        assert!(matches!(v.create("x/a.md", "second"), Err(VaultError::AlreadyExists(_))));
+        v.create("x/a.md", b"first").unwrap();
+        assert!(matches!(v.create("x/a.md", b"second"), Err(VaultError::AlreadyExists(_))));
         assert_eq!(v.read("x/a.md").unwrap().content, "first");
     }
 
@@ -272,7 +362,7 @@ mod tests {
         let (_dir, v) = vault();
         for p in ["../a.md", "x/../../a.md", "/etc/a.md", "", ".git/a.md", "a.txt", ".md"] {
             assert!(matches!(v.read(p), Err(VaultError::InvalidPath(_))), "{p:?}");
-            assert!(matches!(v.create(p, ""), Err(VaultError::InvalidPath(_))), "{p:?}");
+            assert!(matches!(v.create(p, b""), Err(VaultError::InvalidPath(_))), "{p:?}");
         }
     }
 
@@ -280,9 +370,9 @@ mod tests {
     fn refuses_names_other_systems_cannot_store() {
         let (_dir, v) = vault();
         for p in ["a:b.md", "what?.md", "CON.md", "com1.md", "dir./a.md", "a\\b.md"] {
-            assert!(matches!(v.create(p, ""), Err(VaultError::InvalidPath(_))), "{p:?}");
+            assert!(matches!(v.create(p, b""), Err(VaultError::InvalidPath(_))), "{p:?}");
         }
-        v.create("コンソール CONTACT.md", "").unwrap();
+        v.create("コンソール CONTACT.md", b"").unwrap();
     }
 
     #[cfg(unix)]
@@ -297,13 +387,55 @@ mod tests {
         for p in ["link/a.md", "l.md"] {
             assert!(matches!(v.read(p), Err(VaultError::InvalidPath(_))), "{p:?}");
         }
-        assert!(v.create("link/new.md", "").is_err());
+        assert!(v.create("link/new.md", b"").is_err());
         assert!(v.list().unwrap().is_empty());
 
-        let base = v.create("p.md", "a").unwrap();
+        let base = v.create("p.md", b"a").unwrap();
         let p = dir.path().join("p.md");
         fs::set_permissions(&p, fs::Permissions::from_mode(0o640)).unwrap();
-        v.write("p.md", "b", &base).unwrap();
+        v.write("p.md", b"b", &base).unwrap();
         assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o640);
+    }
+
+    #[test]
+    fn hash_is_the_git_blob_id() {
+        assert_eq!(hash(b""), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
+        assert_eq!(hash(b"hello\n"), "ce013625030ba8dba906f756967f9e9ca394464a");
+    }
+
+    #[test]
+    fn delete_checks_content_and_drops_empty_folders() {
+        let (dir, v) = vault();
+        let h = v.create("a/b/c.md", b"x").unwrap();
+        assert!(!v.delete("a/b/c.md", "other").unwrap());
+        assert!(!v.is_gone("a/b/c.md"));
+        assert!(v.delete("a/b/c.md", &h).unwrap());
+        assert!(v.is_gone("a/b/c.md"));
+        assert!(!dir.path().join("a").exists());
+        assert!(dir.path().exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scan_fails_when_a_folder_is_unreadable() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, v) = vault();
+        v.create("top.md", b"x").unwrap();
+        v.create("locked/a.md", b"x").unwrap();
+        let locked = dir.path().join("locked");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0)).unwrap();
+        let (list, scan, gone) = (v.list(), v.scan(), v.is_gone("locked/a.md"));
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(list.unwrap(), ["top.md"]);
+        assert!(scan.is_err());
+        assert!(!gone);
+    }
+
+    #[test]
+    fn a_missing_vault_folder_is_an_error_not_an_empty_vault() {
+        let (dir, v) = vault();
+        dir.close().unwrap();
+        assert!(v.scan().is_err());
+        assert!(!v.is_gone("a.md"));
     }
 }
