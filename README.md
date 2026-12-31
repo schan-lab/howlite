@@ -14,6 +14,25 @@ Sync is optional; without it, notes stay on the device. It keeps your own notes 
 
 While connected, Howlite syncs every minute and shortly after you stop typing. If the same passage was edited on two devices, both versions are kept. The app talks to GitHub directly, with no server in between.
 
+## Command line and AI agents
+
+`howlite-cli` comes with the desktop app and reads and writes the same notes. Run `howlite-cli --help` for all commands.
+
+```sh
+howlite-cli search meeting
+echo "- buy milk" | howlite-cli append shopping
+```
+
+It is also an MCP server. In Claude Code, for example:
+
+```sh
+claude mcp add --scope user howlite -- howlite-cli mcp
+```
+
+It uses the folder open in the app; `--vault DIR` or `$HOWLITE_VAULT` picks another. Like the app, it does not overwrite a note that has changed since it was read, and it refuses paths outside the folder. It cannot delete notes, and it does not sync by itself: the app does that while it is running.
+
+The deb and rpm packages put `howlite-cli` on the `PATH`. On Windows it is in the folder where Howlite is installed. The AppImage does not expose it.
+
 ## Roadmap
 
 1. Minimal version: open a folder, format in place, save automatically (done; Japanese input still needs checking on real devices)
@@ -64,6 +83,7 @@ base64 -w0 howlite.p12   # goes into ANDROID_KEYSTORE_BASE64, the password into 
 | `src-tauri/src/lib.rs` | Tauri commands; choosing and remembering the folder |
 | `src-tauri/src/sync/engine.rs` | Sync decisions and conflict handling. `simulation.rs` tests them with several devices, crashes and concurrent pushes |
 | `src-tauri/src/sync/github.rs`, `auth.rs` | GitHub API and device flow login |
+| `src-tauri/src/bin/howlite-cli/` | Command line and MCP server, built on `vault.rs` |
 | `src/sync.ts`, `src/syncDialog.ts` | When to sync, and the connection dialog |
 | `src/session.ts` | Autosave, switching notes, resolving conflicts |
 | `src/livePreview.ts` | In-place formatting, similar to Typora |

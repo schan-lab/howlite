@@ -3,6 +3,7 @@ name = "howlite"
 version = "0.1.0"
 description = "Markdown notes backed by a private GitHub repository"
 edition = "2024"
+default-run = "howlite"
 
 [lib]
 # The `_lib` suffix avoids a name clash with the bin on Windows.
@@ -35,6 +36,8 @@ keyring = { version = "3", features = ["apple-native", "windows-native", "sync-s
 # Folder picking only exists on desktop; mobile uses app-private storage.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-dialog = "2"
+# howlite-cli finds the folder the app has open.
+dirs = "7"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }
