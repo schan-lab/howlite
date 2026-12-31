@@ -13,7 +13,9 @@
         <button id="vault-name" class="plain"></button>
         <button id="new" class="plain" aria-label="新しいノート" title="新しいノート (Ctrl+N)">＋</button>
       </header>
-      <input id="new-name" hidden placeholder="ノート名（例: 日記/今日）" aria-label="新しいノートの名前" />
+      <form id="new-form" hidden>
+        <input id="new-name" enterkeyhint="done" autocomplete="off" placeholder="ノート名（例: 日記/今日）" aria-label="新しいノートの名前" />
+      </form>
       <nav id="tree" aria-label="ノート一覧"></nav>
     </aside>
     <div id="scrim"></div>

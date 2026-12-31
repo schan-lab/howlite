@@ -172,34 +172,36 @@ function toggleSidebar(open?: boolean): void {
   document.body.classList.toggle("sidebar-open", open);
 }
 
+const newForm = $<HTMLFormElement>("new-form");
 const newName = $<HTMLInputElement>("new-name");
 
 function startNewNote(): void {
   if (!document.body.classList.contains("has-vault")) return;
   toggleSidebar(true);
-  newName.hidden = false;
+  newForm.hidden = false;
   newName.value = "";
   newName.focus();
 }
 
-newName.addEventListener("keydown", (e) => {
-  // Enter that confirms a kana conversion must not create the note (229: WebKit).
-  if (e.isComposing || e.keyCode === 229) return;
-  if (e.key === "Escape") newName.hidden = true;
-  if (e.key !== "Enter") return;
+// A form submit, unlike keydown, already leaves out the Enter that confirms a kana
+// conversion, while still accepting Enter in Android's always-composing keyboards.
+newForm.addEventListener("submit", (e) => {
   e.preventDefault();
   const name = newName.value.trim();
   if (!name) return;
   void attempt(async () => {
     const path = /\.md$/i.test(name) ? name : `${name}.md`;
     await invoke("create_note", { path, content: "" });
-    newName.hidden = true;
+    newForm.hidden = true;
     await reloadList();
     await openNote(path);
     editor.focus();
   });
 });
-newName.addEventListener("blur", () => (newName.hidden = true));
+newName.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !e.isComposing) newForm.hidden = true;
+});
+newName.addEventListener("blur", () => (newForm.hidden = true));
 
 $("new").onclick = startNewNote;
 $("menu").onclick = () => toggleSidebar();
