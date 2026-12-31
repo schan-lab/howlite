@@ -24,7 +24,13 @@ pub fn http() -> Client {
             let roots = webpki_root_certs::TLS_SERVER_ROOT_CERTS
                 .iter()
                 .filter_map(|der| reqwest::Certificate::from_der(der).ok());
-            Client::builder()
+            let mut client = Client::builder();
+            if cfg!(test) {
+                // Every test has its own runtime, and a kept connection dies with the one it
+                // was opened in. The next test to pick it up would fail.
+                client = client.pool_max_idle_per_host(0);
+            }
+            client
                 .user_agent("howlite")
                 .tls_certs_only(roots)
                 .connect_timeout(Duration::from_secs(10))
