@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Howlite</title>
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <aside id="sidebar">
+      <header>
+        <button id="vault-name" class="plain"></button>
+        <button id="new" class="plain" aria-label="新しいノート" title="新しいノート (Ctrl+N)">＋</button>
+      </header>
+      <input id="new-name" hidden placeholder="ノート名（例: 日記/今日）" aria-label="新しいノートの名前" />
+      <nav id="tree" aria-label="ノート一覧"></nav>
+    </aside>
+    <div id="scrim"></div>
+    <main>
+      <header>
+        <button id="menu" class="plain" aria-label="ノート一覧を開く">☰</button>
+        <span id="title"></span>
+        <span id="status" role="status"></span>
+      </header>
+      <div id="banner" role="alert" hidden>
+        <span id="banner-text"></span>
+        <span id="banner-actions"></span>
+      </div>
+      <div id="editor"></div>
+      <p id="empty"></p>
+      <div id="welcome">
+        <p>ノートを置くフォルダを選んでください</p>
+        <button id="pick">フォルダを開く</button>
+      </div>
+    </main>
+  </body>
+</html>

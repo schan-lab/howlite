@@ -1,0 +1,54 @@
+name: build
+
+# Manual only: private repositories pay for minutes, and macOS costs far more than Linux.
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform to build
+        type: choice
+        default: windows
+        options: [windows, macos, ios-simulator]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ inputs.platform == 'windows' && 'windows-latest' || 'macos-latest' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ inputs.platform == 'ios-simulator' && 'aarch64-apple-ios-sim' || '' }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: pnpm install --frozen-lockfile
+      - if: inputs.platform != 'ios-simulator'
+        run: node --test "tests/*.test.ts"
+      - if: inputs.platform != 'ios-simulator'
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+      - if: inputs.platform != 'ios-simulator'
+        run: pnpm tauri build
+      - if: inputs.platform == 'ios-simulator'
+        run: |
+          pnpm tauri ios init --ci
+          pnpm tauri ios build --debug --target aarch64-sim --ci
+      - uses: actions/upload-artifact@v7
+        with:
+          name: howlite-${{ inputs.platform }}
+          if-no-files-found: error
+          path: |
+            src-tauri/target/release/bundle/**/*.exe
+            src-tauri/target/release/bundle/**/*.msi
+            src-tauri/target/release/bundle/**/*.dmg
+            src-tauri/gen/apple/build/**/*.app
