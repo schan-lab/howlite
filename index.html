@@ -11,10 +11,11 @@
     <aside id="sidebar">
       <header>
         <button id="vault-name" class="plain"></button>
-        <button id="new" class="plain" aria-label="新しいノート" title="新しいノート (Ctrl+N)">＋</button>
+        <button id="new" class="plain" aria-label="新しいノート" title="新しいノート (Ctrl+N)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg></button>
       </header>
       <form id="new-form" hidden>
-        <input id="new-name" enterkeyhint="done" autocomplete="off" placeholder="ノート名（例: 日記/今日）" aria-label="新しいノートの名前" />
+        <input id="new-name" enterkeyhint="done" autocomplete="off" placeholder="ノート名（例: 日記/今日）" aria-label="新しいノートの名前" aria-describedby="new-error" />
+        <p id="new-error" role="alert"></p>
       </form>
       <nav id="tree" aria-label="ノート一覧"></nav>
       <button id="sync" class="plain"></button>
@@ -22,7 +23,7 @@
     <div id="scrim"></div>
     <main>
       <header>
-        <button id="menu" class="plain" aria-label="ノート一覧を開く">☰</button>
+        <button id="menu" class="plain" aria-label="ノート一覧を開く"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" /></svg></button>
         <span id="title"></span>
         <span id="status" role="status"></span>
       </header>
@@ -31,14 +32,17 @@
         <span id="banner-actions"></span>
       </div>
       <div id="editor"></div>
-      <p id="empty"></p>
+      <div id="empty" hidden>
+        <p id="empty-text"></p>
+        <button id="empty-new">新しいノート</button>
+      </div>
       <div id="welcome">
         <p>ノートを置くフォルダを選んでください</p>
         <button id="pick">フォルダを開く</button>
       </div>
     </main>
     <dialog id="sync-dialog" aria-label="GitHubと同期">
-      <button id="sync-close" class="plain" aria-label="閉じる">✕</button>
+      <button id="sync-close" class="plain" aria-label="閉じる"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg></button>
       <div id="sync-body"></div>
     </dialog>
   </body>

@@ -9,7 +9,7 @@ interface Info {
   repo: string | null;
 }
 
-type Action = [label: string, run: () => unknown];
+type Action = [label: string, run: () => unknown, kind?: "main" | "quiet"];
 
 export class SyncDialog {
   private dialog = document.getElementById("sync-dialog") as HTMLDialogElement;
@@ -41,7 +41,7 @@ export class SyncDialog {
     this.show(
       "GitHubと同期",
       ["ノートを自分のプライベートリポジトリに保存し、他の端末と同期します。"],
-      [["GitHubにログイン", () => this.login()]],
+      [["GitHubにログイン", () => this.login(), "main"]],
     );
   }
 
@@ -56,7 +56,7 @@ export class SyncDialog {
       [["コードをコピーしてGitHubを開く", async () => {
         await navigator.clipboard?.writeText(code).catch(() => {});
         await invoke("open_login_page");
-      }]],
+      }, "main"]],
     );
     try {
       await invoke("finish_login");
@@ -102,17 +102,17 @@ export class SyncDialog {
       ["今すぐ同期", () => {
         this.dialog.close();
         this.onChange();
-      }],
+      }, "main"],
       ["同期をやめる", async () => {
         await invoke("disconnect_repo");
         this.dialog.close();
         this.onChange();
-      }],
+      }, "quiet"],
       ["ログアウト", async () => {
         await invoke("logout");
         this.dialog.close();
         this.onChange();
-      }],
+      }, "quiet"],
     ]);
   }
 
@@ -127,9 +127,10 @@ export class SyncDialog {
     });
     const buttons = document.createElement("div");
     buttons.className = "actions";
-    for (const [label, run] of actions) {
+    for (const [label, run, kind] of actions) {
       const button = document.createElement("button");
       button.textContent = label;
+      if (kind) button.dataset.kind = kind;
       button.onclick = () => void this.step(run);
       buttons.append(button);
     }

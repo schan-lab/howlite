@@ -57,6 +57,7 @@ class Checkbox extends WidgetType {
 
 const hidden = Decoration.replace({});
 const bullet = Decoration.replace({ widget: new Bullet() });
+const done = Decoration.mark({ class: "md-done" });
 const inlineClass: Record<string, Decoration> = {
   Emphasis: Decoration.mark({ class: "md-em" }),
   StrongEmphasis: Decoration.mark({ class: "md-strong" }),
@@ -124,6 +125,8 @@ function build(view: EditorView): DecorationSet {
           const last = Math.min(to, visible.to);
           for (let pos = Math.max(from, visible.from); pos <= last; ) {
             const l = doc.lineAt(pos);
+            // The underline of a Setext heading is a mark, not part of the title.
+            if (name.startsWith("Setext") && l.to >= to) break;
             line(pos, lineClass[name]);
             if (name === "FencedCode") {
               if (l.from <= from) line(pos, "md-codeblock-first");
@@ -172,7 +175,9 @@ function build(view: EditorView): DecorationSet {
           }
           case "TaskMarker": {
             const checked = /x/i.test(doc.sliceString(from, to));
-            if (checked) line(from, "md-done");
+            const text = withSpace(to);
+            const end = doc.lineAt(from).to;
+            if (checked && text < end) add(text, end, done, "done");
             if (!touched(from, to)) {
               add(from, to, Decoration.replace({ widget: new Checkbox(checked) }), "task");
             }
