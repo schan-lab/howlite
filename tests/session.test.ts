@@ -86,6 +86,14 @@ test("the last clicked note wins", async () => {
   assert.equal(t.session.path, "b.md");
 });
 
+test("a note that cannot be read is only reported while someone waits for it", async () => {
+  const t = setup({});
+  await assert.rejects(t.session.open("gone.md"), { kind: "notFound" });
+  const late = t.session.open("gone.md");
+  await t.session.close();
+  assert.equal(await late, false);
+});
+
 test("a conflict blocks switching and closing, and loses neither side", async () => {
   const t = setup({ "a.md": "a", "b.md": "b" });
   await t.session.open("a.md");

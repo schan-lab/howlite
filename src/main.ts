@@ -13,6 +13,7 @@ const isMobile = /Android|iPhone|iPad/.test(navigator.userAgent);
 let notes: string[] = [];
 /** Goes up whenever another folder is shown. */
 let vaultTurn = 0;
+let pickingVault = false;
 let lastEdit = 0;
 const editor = new Editor($("editor"), () => {
   lastEdit = Date.now();
@@ -117,15 +118,16 @@ const sync = new SyncController({
     return invoke<Report | null>("sync_now", { allowDeletions, today });
   },
   finish: async (report) => {
+    const vault = vaultTurn;
     await session.refresh();
     await reloadList();
-    if (report?.conflictCopies.length) {
+    if (vault === vaultTurn && report?.conflictCopies.length) {
       showBanner(
         `他の端末と同じ箇所を編集していたため、こちらの内容を別のノートに残しました: ${report.conflictCopies.join("、")}`,
       );
     }
   },
-  isBusy: () => editor.isComposing() || Date.now() - lastEdit < 5000,
+  isBusy: () => pickingVault || editor.isComposing() || Date.now() - lastEdit < 5000,
   onState: showSync,
 });
 const syncDialog = new SyncDialog(() => void attempt(() => sync.now()));
@@ -232,7 +234,13 @@ function renderTree(): void {
 
 async function reloadList(): Promise<void> {
   const vault = vaultTurn;
-  const next = await invoke<string[]>("list_notes");
+  let next;
+  try {
+    next = await invoke<string[]>("list_notes");
+  } catch (e) {
+    if (vault !== vaultTurn) return;
+    throw e;
+  }
   // A late answer about the folder that was open before.
   if (vault !== vaultTurn) return;
   if (next.join("\0") === notes.join("\0") && $("tree").childElementCount) return showCurrent();
@@ -263,12 +271,17 @@ async function showVault(root: string | null): Promise<void> {
 }
 
 async function pickVault(): Promise<void> {
-  // Close first, so nothing typed in the old vault can land in the new one.
-  const previous = session.path;
-  if (!(await session.close())) return;
-  const root = await invoke<string | null>("pick_vault");
-  if (root !== null) await showVault(root);
-  else if (previous !== null) await session.open(previous);
+  pickingVault = true;
+  try {
+    // Close first, so nothing typed in the old vault can land in the new one.
+    const previous = session.path;
+    if (!(await session.close())) return;
+    const root = await invoke<string | null>("pick_vault");
+    if (root !== null) await showVault(root);
+    else if (previous !== null) await session.open(previous);
+  } finally {
+    pickingVault = false;
+  }
 }
 
 function toggleSidebar(open?: boolean): void {
@@ -299,9 +312,9 @@ newForm.addEventListener("submit", (e) => {
     try {
       await invoke("create_note", { path, content: "" });
     } catch (e) {
-      // Next to the name, which is what has to change, unless the form is gone.
-      if (!newForm.hidden) newError.textContent = describe(e);
-      else showBanner(describe(e));
+      if (newForm.hidden) showBanner(describe(e));
+      // Next to the name, which is what has to change. If it already has, this is old news.
+      else if (newName.value.trim() === name) newError.textContent = describe(e);
       return;
     }
     newForm.hidden = true;
@@ -336,10 +349,12 @@ window.addEventListener("keydown", (e) => {
 window.addEventListener("blur", () => void session.flush());
 window.addEventListener("focus", () => {
   if (document.body.classList.contains("has-vault")) {
+    const vault = vaultTurn;
     void attempt(async () => {
       await session.refresh();
       await reloadList();
-      if (sync.state.kind !== "off") await sync.background();
+      // Closing the folder picker also gets here, and a new folder syncs by itself.
+      if (vault === vaultTurn && sync.state.kind !== "off") await sync.background();
     });
   }
 });

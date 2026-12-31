@@ -102,3 +102,58 @@ test("mass deletions wait for an explicit yes", async (t) => {
   assert.deepEqual(log.at(-2), "round!");
   assert.equal(sync.state.kind, "synced");
 });
+
+/** A round that ends only when told to, as when the folder is switched meanwhile. */
+function setupSlow(t: { mock: { timers: { enable(o: object): void } } }) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const rounds: { resolve(r: Report | null): void; reject(e: unknown): void }[] = [];
+  const states: string[] = [];
+  const log: string[] = [];
+  const sync = new SyncController({
+    prepare: async () => true,
+    round: () => new Promise((resolve, reject) => rounds.push({ resolve, reject })),
+    finish: async () => void log.push("finish"),
+    isBusy: () => false,
+    onState: (s) => states.push(s.kind),
+  });
+  return { sync, rounds, states, log };
+}
+
+test("a new folder does not see how the old folder's round ended", async (t) => {
+  for (const end of ["resolve", "reject"] as const) {
+    const { sync, rounds, states, log } = setupSlow(t);
+    void sync.now();
+    await settle();
+    sync.stop();
+    states.length = 0;
+    if (end === "resolve") rounds[0].resolve(EMPTY);
+    else rounds[0].reject({ kind: "remote", message: "old folder" });
+    await settle();
+    assert.deepEqual(states, []);
+    assert.deepEqual(log, []);
+    t.mock.timers.tick(1e6);
+    await settle();
+    assert.equal(rounds.length, 1);
+    t.mock.timers.reset();
+  }
+});
+
+test("a new folder gets its own round while the old one is still running", async (t) => {
+  const { sync, rounds } = setupSlow(t);
+  void sync.now();
+  await settle();
+  sync.stop();
+  const second = sync.now();
+  await settle();
+  assert.equal(rounds.length, 2);
+  rounds[0].reject({ kind: "offline" });
+  await settle();
+  assert.equal(sync.state.kind, "syncing");
+  // The old round's end must not make room for a second one either.
+  void sync.now();
+  await settle();
+  assert.equal(rounds.length, 2);
+  rounds[1].resolve(EMPTY);
+  await second;
+  assert.equal(sync.state.kind, "synced");
+});

@@ -36,6 +36,8 @@ const POLL_MS = 60_000;
 export class SyncController {
   state: SyncState = { kind: "off" };
   private running: Promise<void> | null = null;
+  /** Goes up on every stop, so a round that was still running ends without a word. */
+  private turn = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private deps: SyncDeps;
 
@@ -48,7 +50,10 @@ export class SyncController {
     if (this.state.kind !== "off") this.schedule(AFTER_EDIT_MS);
   }
 
+  /** Call when another vault is shown. The next round does not wait for the old one. */
   stop(): void {
+    this.turn++;
+    this.running = null;
     clearTimeout(this.timer);
     this.set({ kind: "off" });
   }
@@ -62,15 +67,19 @@ export class SyncController {
 
   now(allowDeletions = false): Promise<void> {
     clearTimeout(this.timer);
-    this.running ??= this.run(allowDeletions).finally(() => {
-      this.running = null;
+    if (this.running) return this.running;
+    const running = this.run(allowDeletions).finally(() => {
+      if (this.running === running) this.running = null;
     });
-    return this.running;
+    this.running = running;
+    return running;
   }
 
   private async run(allowDeletions: boolean): Promise<void> {
-    const before = this.state;
-    if (!(await this.deps.prepare())) return this.schedule(AFTER_EDIT_MS);
+    const { turn, state: before } = this;
+    const ready = await this.deps.prepare();
+    if (turn !== this.turn) return;
+    if (!ready) return this.schedule(AFTER_EDIT_MS);
     this.set({ kind: "syncing" });
     let next: SyncState;
     let report: Report | null = null;
@@ -87,6 +96,7 @@ export class SyncController {
         next = { kind: "confirm", onDisk: error.onDisk ?? 0, onGithub: error.onGithub ?? 0 };
       } else next = { kind: "error", message: describe(e) };
     }
+    if (turn !== this.turn) return;
     // Even a failed round may already have changed notes on disk.
     if (next.kind !== "off" || before.kind !== "off") {
       try {
@@ -96,6 +106,7 @@ export class SyncController {
         // needs the user's attention matters more than this.
         if (next.kind === "synced") next = { kind: "error", message: describe(e) };
       }
+      if (turn !== this.turn) return;
     }
     this.set(next);
     if (next.kind !== "off") this.schedule(POLL_MS);
