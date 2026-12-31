@@ -7,7 +7,7 @@ const EMPTY: Report = { downloaded: 0, uploaded: 0, conflictCopies: [], skipped:
 function setup(t: { mock: { timers: { enable(o: object): void } } }, answers: unknown[]) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const log: string[] = [];
-  const env = { busy: false, savable: true };
+  const env = { busy: false, savable: true, finishFails: false };
   const sync = new SyncController({
     prepare: async () => env.savable,
     round: async (allow) => {
@@ -16,7 +16,10 @@ function setup(t: { mock: { timers: { enable(o: object): void } } }, answers: un
       if (answer && typeof answer === "object" && "kind" in answer) throw answer;
       return answer as Report | null;
     },
-    finish: async () => void log.push("finish"),
+    finish: async () => {
+      log.push("finish");
+      if (env.finishFails) throw { kind: "io", message: "list failed" };
+    },
     isBusy: () => env.busy,
     onState: () => {},
   });
@@ -64,6 +67,28 @@ test("offline retries by itself", async (t) => {
   assert.equal(sync.state.kind, "offline");
   t.mock.timers.tick(60_000);
   await settle();
+  assert.equal(sync.state.kind, "synced");
+});
+
+test("a connected vault syncs every minute", async (t) => {
+  const { sync, log } = setup(t, [EMPTY]);
+  await sync.now();
+  for (let i = 0; i < 3; i++) {
+    t.mock.timers.tick(60_000);
+    await settle();
+  }
+  assert.equal(log.filter((l) => l === "round").length, 4);
+});
+
+test("a failed screen update does not end periodic syncing", async (t) => {
+  const { sync, log, env } = setup(t, [EMPTY]);
+  env.finishFails = true;
+  await sync.now().catch(() => {});
+  assert.equal(sync.state.kind, "error");
+  env.finishFails = false;
+  t.mock.timers.tick(60_000);
+  await settle();
+  assert.equal(log.filter((l) => l === "round").length, 2);
   assert.equal(sync.state.kind, "synced");
 });
 

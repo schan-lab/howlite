@@ -88,7 +88,15 @@ export class SyncController {
       } else next = { kind: "error", message: describe(e) };
     }
     // Even a failed round may already have changed notes on disk.
-    if (next.kind !== "off" || before.kind !== "off") await this.deps.finish(report);
+    if (next.kind !== "off" || before.kind !== "off") {
+      try {
+        await this.deps.finish(report);
+      } catch (e) {
+        // Must not escape: the next round is only scheduled below. A state that already
+        // needs the user's attention matters more than this.
+        if (next.kind === "synced") next = { kind: "error", message: describe(e) };
+      }
+    }
     this.set(next);
     if (next.kind !== "off") this.schedule(POLL_MS);
   }

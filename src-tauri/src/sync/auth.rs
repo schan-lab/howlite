@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Identifies the GitHub App. Not a secret: the device flow does not use one.
-pub const CLIENT_ID: &str = "";
+pub const CLIENT_ID: &str = "Iv23liRCwE25rmETwUYc";
 pub const WEB: &str = "https://github.com";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
